@@ -129,10 +129,10 @@ and knocks as in the app; "with knocks" counts the doubled scores):
 
 | Bot thinking | Trump deals | with knocks | Mull deals | with knocks |
 |---|---|---|---|---|
-| Standard (the default) | +0.31 [−0.25, +0.87] | +0.33 [−0.17, +0.84] | +0.27 [−0.58, +1.12] | +0.42 [−0.48, +1.33] |
+| Standard (the v1.0.4 default) | +0.31 [−0.25, +0.87] | +0.33 [−0.17, +0.84] | +0.27 [−0.58, +1.12] | +0.42 [−0.48, +1.33] |
 | Whole deal | **+0.81** [+0.23, +1.40] | +0.28 [−0.17, +0.74] | **+1.07** [+0.24, +1.90] | **+1.13** [+0.21, +2.06] |
 
-Level by default; on *Whole deal* the phone bot beats the strongest search
+Level on *Standard*; on *Whole deal* the phone bot beats the strongest search
 player of the research project, clearly on mull deals and on trump-deal
 points (the trump result with the knocked deals' doubling counted is not yet
 significant).
@@ -200,7 +200,7 @@ Needs the Android SDK with platform 37, NDK 30.0.16138531 and CMake 3.22.1
 (Android Studio installs them) and a JDK 17+.
 
 ```bash
-git clone https://github.com/frigoow/manil-bot.git && cd manil-bot
+git clone --recurse-submodules https://github.com/frigoow/manil-bot.git && cd manil-bot
 scripts/fetch_models.sh                 # the networks, into android/app/src/main/assets/models
 cd android && ./build.sh assembleDebug  # -> app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -253,13 +253,15 @@ to it.
 ## Repository layout
 
 ```
-android/        the app: Kotlin Multiplatform game and UI (shared/), Android shell (app/)
-cpp/            the rules engine, world samplers, rule agent and play-out; ISMCTS
-                and the Python module for research/
-cpp/mobile/     the plain C interface the app calls through JNI
-research/       DMC training, SPARTA, the evaluation harness (research/README.md)
-scripts/        fetch_models.sh
-third_party/    ismcsolver, header-only ISMCTS (MIT)
+android/            the app: Kotlin Multiplatform game and UI (manille/), Android shell (app/),
+                    desktop shell (desktop/)
+cardbot-framework/  shared Kotlin Multiplatform UI (:platform) and JNI build logic (git submodule)
+cpp/                the rules engine, world samplers, rule agent and play-out; ISMCTS
+                    and the Python module for research/
+cpp/mobile/         the plain C interface the app calls through JNI
+research/           DMC training, SPARTA, the evaluation harness (research/README.md)
+scripts/            fetch_models.sh
+third_party/        ismcsolver, header-only ISMCTS (MIT)
 ```
 
 **The engine is the only rules implementation.** Legality, trick resolution
