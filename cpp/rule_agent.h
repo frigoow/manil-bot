@@ -97,6 +97,13 @@ struct Params {
     // last to play with the highest trump left: take the trick with the
     // lowest trump that also wins instead
     bool last_ruff_low = true;
+    // last to play, the trick's outcome is fixed by my card: within the
+    // chosen card's run (same suit, no unseen card between them -- played
+    // cards don't count -- so the same strength) play the top card on a
+    // trick my team takes and the bottom card on a trick the opponents take
+    // (user request: Q K A trumps -> A, also Q A once K is played; partner's
+    // trick with Q K -> K)
+    bool last_play_points = true;
     // trump through to a declaring partner needs 2+ trumps (a lone trump is
     // my ruff)
     bool through_fix = true;

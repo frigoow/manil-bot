@@ -84,6 +84,13 @@ foreach(test mobile_api trump_rule trump_constrained_sampler)
     add_test(NAME ${test} COMMAND manille_test_${test})
 endforeach()
 
+# last to play within a run, also on Whole deal with the shipped suit net
+add_executable(manille_test_last_play test_last_play.cpp)
+manille_configure(manille_test_last_play)
+target_link_libraries(manille_test_last_play PRIVATE manille_mobile_core Threads::Threads)
+add_test(NAME last_play COMMAND manille_test_last_play
+         ${CMAKE_CURRENT_SOURCE_DIR}/../android/app/src/main/assets/models/manille_fast_policy_suit_v1.bin)
+
 # The research build (research/README.md): the Python module manille_ismcts
 # that the DMC training, SPARTA and the evaluation harness use -- the same
 # engine, encoders and rule agent as the app, plus the ISMCTS solvers and
