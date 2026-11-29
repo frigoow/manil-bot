@@ -1295,6 +1295,7 @@ PYBIND11_MODULE(manille_ismcts, m) {
     py::class_<rule::Params>(m, "RuleParams")
         .def(py::init<>())
         .def_readwrite("last_ruff_low", &rule::Params::last_ruff_low)
+        .def_readwrite("last_play_points", &rule::Params::last_play_points)
         .def_readwrite("through_fix", &rule::Params::through_fix)
         .def_readwrite("ruff_convention", &rule::Params::ruff_convention)
         .def_readwrite("trick_rest", &rule::Params::trick_rest)

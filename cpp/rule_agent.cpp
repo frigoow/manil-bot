@@ -1568,6 +1568,55 @@ Decision choose(const ManilleGame& game, int me, int dealer,
             choice = low;
         }
     }
+    if (P.last_play_points && k.trick.size() == 3) {
+        // Last to play: my card settles the trick. Cards of one suit with no
+        // unseen card between them (played cards and my own don't count) are
+        // the same strength for the rest of the deal, so only their points
+        // differ: the top one into a trick my team takes, the bottom one into
+        // a trick the opponents take. Which run to play stays the agent's.
+        auto team_takes = [&](int c) {
+            Trick t = k.trick;
+            t.emplace_back(0, c);
+            const int ws = winnerOf(t, k.trump).first;
+            return ws == 0 || ws == 2;
+        };
+        auto same_run = [&](int a, int b) {
+            if (suitOf(a) != suitOf(b))
+                return false;
+            const int lo = std::min(rankOf(a), rankOf(b)), hi = std::max(rankOf(a), rankOf(b));
+            for (int u : k.unseen)
+                if (suitOf(u) == suitOf(a) && rankOf(u) > lo && rankOf(u) < hi)
+                    return false;
+            return true;
+        };
+        const bool take = team_takes(choice);
+        std::vector<int> group;  // the cards interchangeable with choice here
+        for (int c : k.legal)
+            if (team_takes(c) == take && same_run(c, choice))
+                group.push_back(c);
+        int pick = choice;
+        for (int c : group)
+            if (take ? rankOf(c) > rankOf(pick) : rankOf(c) < rankOf(pick))
+                pick = c;
+        if (pick != choice) {
+            d.why += "; last to play: " + cstr(pick) + " instead of " + cstr(choice)
+                + (take ? " (same run, points into our trick)" : " (same run, fewer points to theirs)");
+            choice = pick;
+        }
+        // Hints rank by these values: the card played carries the best of
+        // the cards it stands for, so a dominated card never looks better.
+        if (!d.value_cards.empty() && group.size() > 1) {
+            size_t pi = 0;
+            double best = -1e300;
+            for (size_t ci = 0; ci < d.value_cards.size(); ++ci) {
+                if (d.value_cards[ci] == pick)
+                    pi = ci;
+                if (std::find(group.begin(), group.end(), d.value_cards[ci]) != group.end())
+                    best = std::max(best, d.values[ci]);
+            }
+            d.values[pi] = std::max(d.values[pi], best);
+        }
+    }
     d.card = choice;
     return d;
 }

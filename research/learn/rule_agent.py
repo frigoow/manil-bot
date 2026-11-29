@@ -205,6 +205,9 @@ DEFAULTS = dict(
     last_ruff_low=True,    # last to play with the highest trump left in the game: win
                            # with the lowest trump that also wins instead (user request:
                            # the master keeps its trick for later)
+    last_play_points=True, # last to play: within the chosen card's run (no unseen card
+                           # between) the top card into my team's trick, the bottom card
+                           # into theirs (user request: Q K A trumps -> A)
     playout_sir=False,     # weight-first deduplication + deterministic stratified
                            # resampling to <= playout_worlds unique worlds
     lik_net_partner_w=0.0, # honest fast_policy action log-likelihood weight for partner
@@ -245,7 +248,7 @@ NATIVE_FIELDS = (
     'endgame_master_trump cash_threshold lead_pts_w low_pull_min low_pull_bonus '
     'guard_lead_bonus bare_honour_pen partner_top_w opp_ruff_pen partner_ruff_bonus '
     'singleton_bonus length_w playout playout_worlds playout_max_cards playout_margin '
-    'ruff_convention through_fix last_ruff_low playout_z playout_nt_rules playout_tr_rules '
+    'ruff_convention through_fix last_ruff_low last_play_points playout_z playout_nt_rules playout_tr_rules '
     'lik_belief_w lik_partner_eps lik_opp_eps root_q_w '
     'playout_sir lik_net_partner_w lik_net_opp_w lik_net_tau '
     'mull_endgame_ab_cards mull_endgame_q_w mull_endgame_z suit_net_z '
@@ -827,6 +830,37 @@ class RuleAgent(Agent):
             if low:
                 why += f"; {cstr(min(low, key=rank_of))} wins too, master trump kept"
                 choice = min(low, key=rank_of)
+        if self.p['last_play_points'] and len(k.trick) == 3:
+            # last to play: my card settles the trick. Cards of one suit with
+            # no unseen card between them are the same strength for the rest
+            # of the deal, so only their points differ: the top one into a
+            # trick my team takes, the bottom one into a trick the opponents
+            # take. Which run to play stays the agent's.
+            tr = None if k.trump is None else Suit(k.trump)
+
+            def team_takes(c):
+                ws, _ = _winner([(s, CARDS[x]) for s, x in k.trick] + [(0, CARDS[c])], tr)
+                return ws % 2 == 0
+
+            def same_run(a, b):
+                lo, hi = sorted((rank_of(a), rank_of(b)))
+                return suit_of(a) == suit_of(b) and not any(
+                    suit_of(u) == suit_of(a) and lo < rank_of(u) < hi for u in k.unseen)
+
+            take = team_takes(choice)
+            group = [c for c in k.legal if team_takes(c) == take and same_run(c, choice)]
+            pick = (max if take else min)(group, key=rank_of)
+            if pick != choice:
+                why += (f"; last to play: {cstr(pick)} instead of {cstr(choice)}"
+                        + (" (same run, points into our trick)" if take
+                           else " (same run, fewer points to theirs)"))
+                choice = pick
+            if self.last_values and len(group) > 1:
+                # hints rank by these: the card played carries the best of the
+                # cards it stands for
+                self.last_values[pick] = max(self.last_values.get(pick, -1e300),
+                                             max(self.last_values[c] for c in group
+                                                 if c in self.last_values))
         if self.verbose:
             self.log.append(f"P{player_id} {'lead' if not k.trick else 'pos%d' % len(k.trick)}"
                             f" -> {cstr(choice)}  ({why})")
