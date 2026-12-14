@@ -279,6 +279,14 @@ mention `gui/` refer to the project's desktop GUI, which is not included.
 
 ---
 
+## Related CardBot Projects
+
+- **[cardbot-framework](https://github.com/frigoow/cardbot-framework)** — shared C++ / PyTorch training & search framework and `:platform` KMP UI module
+- **[belote-bot](https://github.com/frigoow/belote-bot)** — Bulgarian Belot & Belgian Belote bots + cross-platform apps
+- **Contract Bridge (`ghcr.io/frigoow/cardbot-brill`, `ghcr.io/frigoow/cardbot-rl`)** — CPU-only Seat Robot API Docker images for [Brill Bridge Challenge](https://brillchallenge.snippen.dk/)
+
+---
+
 ## License
 
 Apache 2.0 -- see [LICENSE](LICENSE).
