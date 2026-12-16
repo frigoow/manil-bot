@@ -26,8 +26,8 @@ android {
         applicationId = "com.manille.androidapp"
         minSdk = 26
         targetSdk = 37
-        versionCode = 16
-        versionName = "1.2.4"
+        versionCode = 17
+        versionName = "1.2.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "BOT_NAMES", "\"$botNames\"")
