@@ -11,6 +11,18 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 echo "Fetching $URL"
 curl -fL --retry 3 -o "$TMP/models.zip" "$URL"
-unzip -o -q "$TMP/models.zip" -d "$DEST"
+if command -v unzip >/dev/null 2>&1; then
+  unzip -o -q "$TMP/models.zip" -d "$DEST"
+elif command -v 7z >/dev/null 2>&1; then
+  ZIP_PATH="$TMP/models.zip"
+  if command -v cygpath >/dev/null 2>&1; then ZIP_PATH="$(cygpath -w "$ZIP_PATH")"; fi
+  7z x -y "-o$DEST" "$ZIP_PATH" >/dev/null
+elif command -v powershell.exe >/dev/null 2>&1; then
+  ZIP_WIN="$(cygpath -w "$TMP/models.zip")"
+  DEST_WIN="$(cygpath -w "$DEST")"
+  powershell.exe -NoProfile -Command "Expand-Archive -Force -LiteralPath '$ZIP_WIN' -DestinationPath '$DEST_WIN'"
+else
+  python3 -m zipfile -e "$TMP/models.zip" "$DEST"
+fi
 echo "Models in $DEST:"
 ls -1 "$DEST"
