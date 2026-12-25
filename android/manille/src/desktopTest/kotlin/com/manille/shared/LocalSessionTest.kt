@@ -224,4 +224,25 @@ class LocalSessionTest {
         val scored = second.events.last().second.board!!
         assertEquals(60, scored.team0Points + scored.team1Points)
     }
+
+    @Test fun tapToClearTrickWaitsForContinue() {
+        val worker = Worker().also { workers += it }
+        val session = LocalSession(platform, fastBots(), worker, Pacing(0L, 0L, tapToClearTrick = true), Random(91), main)
+            .also { closeables += it }
+        val table = Table(session, Random(92)) { event, _ -> event is TableEvent.DealScored }
+        var tricksReleased = 0
+        table.later = { block -> executor.execute { if (!table.finished.isCompleted) block() } }
+        session.listener = { event, view ->
+            table.onEvent(event, view)
+            if (event is TableEvent.CardPlayed && event.trick != null && !table.finished.isCompleted) {
+                tricksReleased += 1
+                table.later { session.continueAfterTrick() }
+            }
+        }
+        executor.execute { session.start(match = false) }
+        runBlocking { withTimeout(30_000) { table.finished.await() } }
+        table.problem?.let { fail(it) }
+        assertEquals(8, tricksReleased)
+        assertEquals(32, table.events.count { it.first is TableEvent.CardPlayed })
+    }
 }

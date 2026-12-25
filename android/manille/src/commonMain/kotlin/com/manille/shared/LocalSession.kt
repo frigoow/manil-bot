@@ -37,9 +37,6 @@ class Bots(
     val announceNet: AnnounceModel?,
 )
 
-/** How long the table waits: a bot's least thinking time, a finished trick on the table. */
-data class Pacing(val botThinkMs: Long = 900L, val trickHoldMs: Long = 1400L)
-
 /**
  * The offline table: seat 0 is the local player, the other three are bots.
  * Deals, the calls, the play and the score, with the C++ engine as the
@@ -50,7 +47,7 @@ class LocalSession(
     private val platform: Platform,
     private val bots: Bots,
     private val worker: Worker,
-    private val pacing: Pacing = Pacing(),
+    var pacing: Pacing = Pacing(),
     private val random: Random = Random.Default,
     main: CoroutineDispatcher = Dispatchers.Main,
 ) : TableSession {
@@ -265,8 +262,21 @@ class LocalSession(
         game.applyCard(card)
         if (trick != null) holding = true
         emit(TableEvent.CardPlayed(seat, card, legal, trick))
-        if (trick != null) schedule(pacing.trickHoldMs) { holding = false; afterMove() }
-        else afterMove()
+        if (trick != null) {
+            if (!pacing.tapToClearTrick) {
+                schedule(pacing.effectiveTrickHoldMs()) { holding = false; afterMove() }
+            }
+        } else {
+            afterMove()
+        }
+    }
+
+    /** Releases a trick held in [Pacing.tapToClearTrick] mode so the next turn proceeds. */
+    fun continueAfterTrick() {
+        if (!holding) return
+        pending?.cancel(); pending = null
+        holding = false
+        afterMove()
     }
 
     private fun afterMove() {

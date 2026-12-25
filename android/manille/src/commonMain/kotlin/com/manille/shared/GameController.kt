@@ -5,6 +5,7 @@ import com.cardtable.platform.*
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.math.exp
+import kotlin.math.roundToLong
 import kotlin.random.Random
 import kotlin.time.TimeSource
 
@@ -38,6 +40,7 @@ import kotlin.time.TimeSource
 class GameController(private val platform: Platform) : AutoCloseable {
     private val storage = platform.storage
     private val profileStore = ProfileStore(storage, defaultLanguage = "nl", defaultBot = RuleBot.WHOLE_DEAL, defaultTheme = "cafe")
+    private val pacingStore = PacingStore(storage)
     init { Lang.code = if (profileStore.language == "nl") "nl" else "en" }
     private var saves = SaveStore(storage, profileStore.activeId)
     private var statsStore = newStatsStore(profileStore.activeId)
@@ -80,8 +83,10 @@ class GameController(private val platform: Platform) : AutoCloseable {
     /** Runs [block] on the main thread after [ms]; not cancelled by a new turn (reactions). */
     private fun later(ms: Long, block: () -> Unit) { scope.launch { delay(ms); block() } }
 
+    var pacing by mutableStateOf(pacingStore.load()); private set
+
     /** The offline table. A networked one will come in through [TableSession] as well. */
-    private val session = LocalSession(platform, Bots(ruleBot, bot, declarationNet, announceNet), worker).also { s ->
+    private val session = LocalSession(platform, Bots(ruleBot, bot, declarationNet, announceNet), worker, pacing).also { s ->
         s.listener = ::onEvent
         s.onBotThought = ::recordBotMs
     }
@@ -113,6 +118,8 @@ class GameController(private val platform: Platform) : AutoCloseable {
     var heldTrickCards by mutableStateOf<List<Int>>(emptyList()); private set
     var heldTrickPlayers by mutableStateOf<List<Int>>(emptyList()); private set
     var trickPaused by mutableStateOf(false); private set
+    var awaitingTrickTap by mutableStateOf(false); private set
+    private var trickTapDeferred: CompletableDeferred<Unit>? = null
     /** The finished trick's cards sweep towards this seat (-1: not now). */
     var trickCollectTo by mutableStateOf(-1); private set
     var stats by mutableStateOf(statsStore.load()); private set
@@ -188,6 +195,19 @@ class GameController(private val platform: Platform) : AutoCloseable {
         if (phase == TablePhase.LOBBY) message = tr("Choose a table to start.", "Kies een tafel om te beginnen.")
     }
     fun enableAnimations(on: Boolean) { profileStore.setAnimations(on); animations = on }
+    fun updatePacing(next: Pacing) {
+        pacing = next
+        pacingStore.save(next)
+        session.pacing = next
+        if (!next.tapToClearTrick && awaitingTrickTap) advanceTrick()
+    }
+    fun applyPacePreset(preset: PacePreset) = updatePacing(preset.pacing)
+    /** Releases a completed trick that is waiting for the player's tap. */
+    fun advanceTrick() {
+        if (!awaitingTrickTap) return
+        awaitingTrickTap = false
+        trickTapDeferred?.complete(Unit)
+    }
     val playoutNetAvailable: Boolean get() = ruleBot?.hasFastNet == true
     fun setPlayoutPlies(plies: Int) {
         if (plies !in RuleBot.PLY_CHOICES) return
@@ -200,12 +220,14 @@ class GameController(private val platform: Platform) : AutoCloseable {
     }
     fun enableSmileys(on: Boolean) { profileStore.setSmileys(on); smileys = on; if (!on) reactions = emptyMap() }
 
+    private fun reactionDurationMs(): Long = (REACTION_MS * pacing.glideScale.coerceAtLeast(1f)).roundToLong()
+
     // ---- bot reactions ------------------------------------------------------
     private fun react(seat: Int, vararg choices: String) {
         if (!smileys || seat == HUMAN || seat !in 0..3) return
         val emoji = choices[Random.nextInt(choices.size)]
         reactions = reactions + (seat to emoji)
-        later(REACTION_MS) { if (reactions[seat] == emoji) reactions = reactions - seat }
+        later(reactionDurationMs()) { if (reactions[seat] == emoji) reactions = reactions - seat }
     }
 
     /** What the human can send: smileys, then short lines (text to mood). */
@@ -217,7 +239,7 @@ class GameController(private val platform: Platform) : AutoCloseable {
     /** The human sends a smiley or a short line; the bots may answer. */
     fun sendReaction(text: String, lineMood: String? = null) {
         reactions = reactions + (HUMAN to text)
-        later(REACTION_MS) { if (reactions[HUMAN] == text) reactions = reactions - HUMAN }
+        later(reactionDurationMs()) { if (reactions[HUMAN] == text) reactions = reactions - HUMAN }
         if (!smileys) return
         val mood = lineMood ?: when (text) {
             "😏", "😎", "😂", "🤑" -> "taunt"; "😩", "😅", "🙈" -> "sad"; "👍", "👏", "🎉" -> "cheer"
@@ -491,6 +513,7 @@ class GameController(private val platform: Platform) : AutoCloseable {
 
     /** Drops whatever was still waiting for the screen and clears the table. */
     private fun resetScreen() {
+        trickTapDeferred?.cancel(); trickTapDeferred = null; awaitingTrickTap = false
         screenJob?.cancel(); screenQueue.close()
         val queue = Channel<Pair<TableEvent, TableView>>(Channel.UNLIMITED)
         screenQueue = queue
@@ -586,15 +609,37 @@ class GameController(private val platform: Platform) : AutoCloseable {
         playedCards += trick.cards
         lastTrickCards = trick.cards; lastTrickPlayers = trick.players; lastTrickWinner = trick.taker
         heldTrickCards = trick.cards; heldTrickPlayers = trick.players; trickPaused = true
-        display(view)
-        message = if (trick.taker == HUMAN) tr("You take the trick.", "Jij neemt de slag.") else tr("${seatName(trick.taker)} takes the trick.", "${seatName(trick.taker)} neemt de slag.")
-        // the cards rest, then (with animations) sweep to the winner
-        delay(TRICK_HOLD_MS - COLLECT_MS)
-        if (animations) trickCollectTo = trick.taker
-        delay(COLLECT_MS)
+        val p = pacing
+        val sweepMs = if (animations) (Pacing.BASE_COLLECT_MS * p.glideScale).roundToLong() else 0L
+        val takerText = if (trick.taker == HUMAN) tr("You take the trick", "Jij neemt de slag")
+        else tr("${seatName(trick.taker)} takes the trick", "${seatName(trick.taker)} neemt de slag")
+        if (p.tapToClearTrick) {
+            awaitingTrickTap = true
+            display(view)
+            message = "$takerText · ${tr("tap to continue.", "tik om verder te gaan.")}"
+            val deferred = CompletableDeferred<Unit>()
+            trickTapDeferred = deferred
+            try {
+                deferred.await()
+            } finally {
+                if (trickTapDeferred === deferred) trickTapDeferred = null
+                awaitingTrickTap = false
+            }
+        } else {
+            display(view)
+            message = "$takerText."
+            // the cards rest, then (with animations) sweep to the winner
+            val holdMs = p.effectiveTrickHoldMs(animations)
+            delay((holdMs - sweepMs).coerceAtLeast(0L))
+        }
+        if (animations) {
+            trickCollectTo = trick.taker
+            delay(sweepMs)
+        }
         heldTrickCards = emptyList(); heldTrickPlayers = emptyList(); trickPaused = false; trickCollectTo = -1
         display(view)
         if (view.board?.finished != true) message = turnMessage(view)
+        if (p.tapToClearTrick) session.continueAfterTrick()
     }
 
     private fun presentScore(event: TableEvent.DealScored, view: TableView) {
@@ -849,10 +894,6 @@ class GameController(private val platform: Platform) : AutoCloseable {
     fun playerHandMask(player: Int): Long = table.openHand(player) ?: 0L
 
     private companion object {
-        // the screen's side of a finished trick (the session waits as long: Pacing)
-        const val TRICK_HOLD_MS = 1400L
-        // the sweep to the winner (ManilleUi's TrickCard: at most 500 ms on a big window)
-        const val COLLECT_MS = 520L
         const val REACTION_MS = 2600L
         // hint softmax temperature, in final team points (gui/hints.py TAU_PTS)
         const val TAU_PTS = 1.0

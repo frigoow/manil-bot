@@ -26,6 +26,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -139,6 +140,7 @@ private fun ManilleApp(controller: GameController) {
 @Composable
 private fun Lobby(controller: GameController, openStats: () -> Unit) {
     var profileDialog by remember { mutableStateOf(false) }
+    var pacingDialog by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
         val title = @Composable {
@@ -189,6 +191,8 @@ private fun Lobby(controller: GameController, openStats: () -> Unit) {
                         }
                         Switch(checked = controller.animations, onCheckedChange = controller::enableAnimations)
                     }
+                    Spacer(Modifier.height(6.dp))
+                    GameSpeedPicker(controller) { pacingDialog = true }
                     if (controller.playoutNetAvailable) {
                         Spacer(Modifier.height(6.dp))
                         BotThinkingPicker(controller)
@@ -218,6 +222,187 @@ private fun Lobby(controller: GameController, openStats: () -> Unit) {
     }
     if (profileDialog) ProfileDialog(controller.profiles, controller.activeProfileId, { profileDialog = false },
         controller::selectProfile, controller::createProfile, controller::renameProfile, controller::deleteProfile)
+    if (pacingDialog) PacingDialog(controller) { pacingDialog = false }
+}
+
+private fun presetLabel(preset: PacePreset) = when (preset) {
+    PacePreset.NORMAL -> tr("Normal", "Normaal")
+    PacePreset.CALM -> tr("Calm", "Rustig")
+    PacePreset.SLOW -> tr("Slow", "Traag")
+    PacePreset.STEP_BY_STEP -> tr("Step by step", "Stap voor stap")
+}
+
+private fun paceLabel(p: Pacing) = p.matchingPreset()?.let(::presetLabel) ?: tr("Custom", "Aangepast")
+
+private fun glideLabel(scale: Float) = when {
+    scale <= 1.1f -> tr("Normal (1×)", "Normaal (1×)")
+    scale <= 1.7f -> tr("Calm (1.5×)", "Rustig (1,5×)")
+    scale <= 2.2f -> tr("Slow (2×)", "Traag (2×)")
+    else -> tr("Very slow (2.5×)", "Zeer traag (2,5×)")
+}
+
+private fun paceSummary(p: Pacing): String {
+    val bot = tr("Bot ${formatSeconds(p.botThinkMs)}", "Bot ${formatSeconds(p.botThinkMs)}")
+    val trick = if (p.tapToClearTrick) tr("tap per trick", "tik per slag")
+    else tr("trick ${formatSeconds(p.trickHoldMs)}", "slag ${formatSeconds(p.trickHoldMs)}")
+    val glide = if (p.glideScale > 1.05f) " · ${glideLabel(p.glideScale)}" else ""
+    return "$bot · $trick$glide"
+}
+
+@Composable
+private fun GameSpeedPicker(controller: GameController, onCustomize: () -> Unit) = Column(Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
+    val p = controller.pacing
+    val currentPreset = p.matchingPreset()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(tr("Game speed", "Spelsnelheid"), color = Ink, fontSize = 13.sp)
+            Text(paceSummary(p), color = InkDim, fontSize = 11.sp)
+        }
+        Text(
+            tr("Customize ›", "Aanpassen ›"),
+            color = GoldBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clickable(onClick = onCustomize).padding(horizontal = 4.dp, vertical = 4.dp),
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        PacePreset.entries.forEachIndexed { i, preset ->
+            if (i > 0) Spacer(Modifier.width(6.dp))
+            ChoiceChip(presetLabel(preset), currentPreset == preset) { controller.applyPacePreset(preset) }
+        }
+    }
+}
+
+@Composable
+private fun PacingDialog(controller: GameController, close: () -> Unit) {
+    val p = controller.pacing
+    val currentPreset = p.matchingPreset()
+    AlertDialog(
+        onDismissRequest = close,
+        confirmButton = { TextButton(onClick = close) { Text(tr("Done", "Klaar")) } },
+        dismissButton = {
+            TextButton(onClick = { controller.applyPacePreset(PacePreset.NORMAL) }) {
+                Text(tr("Reset", "Standaard"))
+            }
+        },
+        title = { Text(tr("Game speed", "Spelsnelheid")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column {
+                    Text(tr("Presets", "Voorkeuzen"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PacePreset.entries.forEach { preset ->
+                            val selected = currentPreset == preset
+                            Surface(
+                                modifier = Modifier.clickable { controller.applyPacePreset(preset) },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                Text(
+                                    presetLabel(preset),
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                DelayStepper(
+                    title = tr("Bot play delay", "Wachttijd per botkaart"),
+                    sub = tr("Pause before each bot lays down a card", "Pauze voor elke bot een kaart legt"),
+                    valueMs = p.botThinkMs,
+                    steps = Pacing.BOT_DELAY_STEPS,
+                    enabled = true,
+                    onChange = { controller.updatePacing(p.copy(botThinkMs = it)) },
+                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("Wait for tap after trick", "Wachten op tik na slag"), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(tr("Keep the 4 cards on the table until you tap", "Laat de 4 kaarten liggen tot je tikt"), fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = p.tapToClearTrick,
+                        onCheckedChange = { controller.updatePacing(p.copy(tapToClearTrick = it)) },
+                    )
+                }
+                DelayStepper(
+                    title = tr("Trick pause", "Pauze na slag"),
+                    sub = if (p.tapToClearTrick) tr("Off while waiting for tap", "Uit zolang je zelf tikt")
+                    else tr("How long a finished trick stays on the table", "Hoelang een volle slag op tafel blijft"),
+                    valueMs = p.trickHoldMs,
+                    steps = Pacing.TRICK_HOLD_STEPS,
+                    enabled = !p.tapToClearTrick,
+                    onChange = { controller.updatePacing(p.copy(trickHoldMs = it)) },
+                )
+                Column {
+                    Text(tr("Card glide speed", "Kaartsnelheid"), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (controller.animations) tr("How slowly cards travel across the table", "Hoe rustig kaarten over de tafel schuiven")
+                        else tr("Turn on Card animations to use this", "Zet Kaartanimaties aan om dit te gebruiken"),
+                        fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Pacing.GLIDE_SCALES.forEach { scale ->
+                            val selected = kotlin.math.abs(p.glideScale - scale) < 0.01f
+                            Surface(
+                                modifier = Modifier.clickable { controller.updatePacing(p.copy(glideScale = scale)) },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                Text(
+                                    glideLabel(scale),
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun DelayStepper(
+    title: String,
+    sub: String,
+    valueMs: Long,
+    steps: List<Long>,
+    enabled: Boolean,
+    onChange: (Long) -> Unit,
+) {
+    val dec = steps.lastOrNull { it < valueMs }
+    val inc = steps.firstOrNull { it > valueMs }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = .45f))
+            Text(sub, fontSize = 11.sp,
+                color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .45f))
+        }
+        Spacer(Modifier.width(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { if (dec != null) onChange(dec) }, enabled = enabled && dec != null,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.widthIn(min = 34.dp)) {
+                Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(formatSeconds(valueMs), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = .45f),
+                textAlign = TextAlign.Center, modifier = Modifier.widthIn(min = 46.dp))
+            TextButton(onClick = { if (inc != null) onChange(inc) }, enabled = enabled && inc != null,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.widthIn(min = 34.dp)) {
+                Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
 }
 
 /** Label for the play-out net setting, in tricks (4 plies = 1 trick); 0 = off. */
@@ -352,6 +537,7 @@ private class Sizes(val handW: Dp, val trickW: Dp, val seatCardW: Dp, val compac
 private fun GameScene(controller: GameController) {
     val state = controller.board ?: return
     var confirmRestart by remember { mutableStateOf(false) }
+    var pacingDialog by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
         if (landscape) {
@@ -368,7 +554,7 @@ private fun GameScene(controller: GameController) {
                     Table(controller, state, sizes, centerScore = false, modifier = Modifier.fillMaxWidth().weight(1f))
                     HumanHand(controller, sizes, leftW, Modifier.fillMaxWidth().padding(bottom = 4.dp))
                 }
-                SidePanel(controller, state, Modifier.width(panelW).fillMaxHeight()) { confirmRestart = true }
+                SidePanel(controller, state, Modifier.width(panelW).fillMaxHeight(), openPacing = { pacingDialog = true }) { confirmRestart = true }
             }
         } else {
             val fullW = maxWidth
@@ -377,7 +563,7 @@ private fun GameScene(controller: GameController) {
             val trickW = if (compact) 52.dp else 60.dp
             val sizes = Sizes(handW, trickW, trickW * .55f, compactSeats = false)
             Column(Modifier.fillMaxSize()) {
-                TopBar(controller, state) { confirmRestart = true }
+                TopBar(controller, state, openPacing = { pacingDialog = true }) { confirmRestart = true }
                 HandScoreBar(controller, state)
                 Table(controller, state, sizes, centerScore = false, modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp))
                 BottomBar(controller, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp))
@@ -392,12 +578,13 @@ private fun GameScene(controller: GameController) {
             title = { Text(tr("Restart?", "Herbeginnen?")) },
             text = { Text(if (controller.isMatch) tr("Start a new match from 0–0? The current match is abandoned.", "Nieuwe match vanaf 0–0? De huidige match wordt gestopt.") else tr("Deal a new quick game? This hand is abandoned.", "Nieuw snel spel delen? Dit spel wordt gestopt.")) },
         )
+        if (pacingDialog) PacingDialog(controller) { pacingDialog = false }
     }
 }
 
 /** ☰ menu: open cards, restart, lobby. */
 @Composable
-private fun GameMenu(controller: GameController, restart: () -> Unit) {
+private fun GameMenu(controller: GameController, openPacing: () -> Unit, restart: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         Surface(modifier = Modifier.size(40.dp).clickable { open = true }, shape = CircleShape,
@@ -409,6 +596,8 @@ private fun GameMenu(controller: GameController, restart: () -> Unit) {
                 onClick = { open = false; controller.toggleOpenCards() })
             DropdownMenuItem(text = { Text(if (controller.animations) tr("Animations: on", "Animaties: aan") else tr("Animations: off", "Animaties: uit")) },
                 onClick = { controller.enableAnimations(!controller.animations) })
+            DropdownMenuItem(text = { Text(tr("Game speed: ", "Spelsnelheid: ") + paceLabel(controller.pacing)) },
+                onClick = { open = false; openPacing() })
             DropdownMenuItem(text = { Text(if (controller.smileys) tr("Smileys: on", "Smileys: aan") else tr("Smileys: off", "Smileys: uit")) },
                 onClick = { controller.enableSmileys(!controller.smileys) })
             if (controller.playoutNetAvailable) DropdownMenuItem(
@@ -456,11 +645,11 @@ private fun TrumpChip(controller: GameController, state: BoardState, size: Dp = 
 }
 
 @Composable
-private fun TopBar(controller: GameController, state: BoardState, restart: () -> Unit) = Surface(
+private fun TopBar(controller: GameController, state: BoardState, openPacing: () -> Unit, restart: () -> Unit) = Surface(
     modifier = Modifier.fillMaxWidth(), color = Color(0xB8000000), border = BorderStroke(1.dp, Color.White.copy(alpha = .08f)),
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        GameMenu(controller, restart)
+        GameMenu(controller, openPacing, restart)
         Spacer(Modifier.width(10.dp))
         Scoreboard(controller, Modifier.weight(1f))
         Spacer(Modifier.width(14.dp))
@@ -575,12 +764,12 @@ private fun HintButton(controller: GameController) {
 }
 
 @Composable
-private fun SidePanel(controller: GameController, state: BoardState, modifier: Modifier, restart: () -> Unit) = Surface(
+private fun SidePanel(controller: GameController, state: BoardState, modifier: Modifier, openPacing: () -> Unit, restart: () -> Unit) = Surface(
     modifier = modifier, color = Color(0xB8000000), border = BorderStroke(1.dp, Color.White.copy(alpha = .08f)),
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            GameMenu(controller, restart); Spacer(Modifier.width(12.dp)); TrumpChip(controller, state, 44.dp)
+            GameMenu(controller, openPacing, restart); Spacer(Modifier.width(12.dp)); TrumpChip(controller, state, 44.dp)
         }
         Spacer(Modifier.height(8.dp))
         Scoreboard(controller, Modifier.fillMaxWidth(), big = false)
@@ -674,6 +863,27 @@ private fun Table(controller: GameController, state: BoardState, sizes: Sizes, c
             if (centerScore) Box(Modifier.align(Alignment.Center)) { HandScore(controller, state) }
             // declaration / meegaan / terug: low on the table, between the side seats
             Box(Modifier.align(Alignment.Center).offset(y = maxHeight * .14f).widthIn(max = maxWidth - seatW * 2 - 8.dp)) { TablePrompt(controller) }
+            if (controller.awaitingTrickTap) {
+                Box(Modifier.fillMaxSize().clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = controller::advanceTrick,
+                ))
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).zIndex(2f)
+                        .clickable(onClick = controller::advanceTrick),
+                    shape = RoundedCornerShape(18.dp),
+                    color = GoldBright,
+                    border = BorderStroke(1.5.dp, Wood),
+                    shadowElevation = 8.dp,
+                ) {
+                    Text(
+                        tr("Tap to continue ›", "Tik om verder te gaan ›"),
+                        color = Wood, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                    )
+                }
+            }
     }
 }
 
@@ -782,16 +992,17 @@ private fun TrickCard(controller: GameController, state: BoardState, player: Int
     if (card < 0) return
     key(card) {
         val animate = controller.animations
+        val scale = controller.pacing.glideScale
         val from = seatAt.getValue(player)
         val collectTo = controller.trickCollectTo
         val to = seatAt[collectTo] ?: home
         // 0 -> 1 as the card glides in from its player's seat; a long way
         // (a big window's table) takes longer, so the speed stays calm
         val enter = remember { Animatable(if (animate) 0f else 1f) }
-        LaunchedEffect(Unit) { enter.animateTo(1f, tween(glideMs(300, from, home, max = 550), easing = FastOutSlowInEasing)) }
-        // the sweep must end within GameController's COLLECT_MS (520)
+        LaunchedEffect(Unit) { enter.animateTo(1f, tween((glideMs(300, from, home, max = 550) * scale).roundToInt(), easing = FastOutSlowInEasing)) }
+        // the sweep must end within GameController's sweepMs (BASE_COLLECT_MS * glideScale)
         val collect by animateFloatAsState(if (collectTo >= 0 && animate) 1f else 0f,
-            tween(glideMs(350, home, to, max = 500), easing = FastOutSlowInEasing), label = "collect")
+            tween((glideMs(350, home, to, max = 500) * scale).roundToInt(), easing = FastOutSlowInEasing), label = "collect")
         val spin = if (player == 1 || player == 2) -1f else 1f
         CardFace(card, controller.fourColor, modifier.graphicsLayer {
             val p = enter.value
@@ -823,8 +1034,9 @@ private fun HumanHand(controller: GameController, sizes: Sizes, available: Dp, m
     val beat by pulse.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "beat")
     // the cards slide to their new places (a card played, one turning
     // playable) rather than jump; read in the layout and draw phases only
-    val slide = if (controller.animations) tween<Dp>(240, easing = FastOutSlowInEasing) else snap()
-    val turn = if (controller.animations) tween<Float>(240, easing = FastOutSlowInEasing) else snap()
+    val handMs = (240 * controller.pacing.glideScale).roundToInt()
+    val slide = if (controller.animations) tween<Dp>(handMs, easing = FastOutSlowInEasing) else snap()
+    val turn = if (controller.animations) tween<Float>(handMs, easing = FastOutSlowInEasing) else snap()
     Box(Modifier.fillMaxWidth().height(h + 30.dp)) {
         var x = -total / 2 + w / 2
         cards.forEachIndexed { index, card -> key(card) {
