@@ -48,7 +48,10 @@ class PersistenceTest {
         ProfileStore(storage).apply { setBotSetting(8); create("Robin"); setTheme("deco") }
         val again = ProfileStore(storage)
         assertEquals(3, again.profiles.size); assertEquals("p3", again.activeId)
+        assertEquals("Robin", again.active.name)
         assertEquals(8, again.botSetting); assertEquals("deco", again.theme); assertEquals("en", again.language)
+        again.rename("p3", "  Opa  ")
+        assertEquals("Opa", ProfileStore(storage).active.name)
     }
 
     @Test fun firstRunMigratesThePreProfileFiles() {

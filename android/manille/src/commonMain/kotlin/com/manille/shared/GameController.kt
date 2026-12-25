@@ -185,7 +185,20 @@ class GameController(private val platform: Platform) : AutoCloseable {
     fun selectProfile(id: String) { lobby(); profileStore.select(id); reloadProfile() }
     fun createProfile(name: String) { lobby(); profileStore.create(name); reloadProfile() }
     fun renameProfile(id: String, name: String) { profileStore.rename(id, name); reloadProfile() }
+    fun renameSelf(name: String) {
+        val trimmed = name.trim().take(24)
+        if (trimmed.isEmpty()) return
+        renameProfile(activeProfileId, trimmed)
+    }
     fun deleteProfile(id: String) { lobby(); profileStore.delete(id); reloadProfile() }
+
+    private val hasCustomName: Boolean
+        get() {
+            val n = profileName.trim()
+            return n.isNotEmpty() && !n.equals("You", ignoreCase = true) && !n.equals("Jij", ignoreCase = true)
+        }
+    /** The human player's display name at the table ("You"/"Jij" unless renamed). */
+    val humanDisplayName: String get() = if (hasCustomName) profileName.trim() else tr("You", "Jij")
     fun setFourColorDeck(on: Boolean) { profileStore.setFourColor(on); fourColor = on }
     fun chooseTheme(id: String) { profileStore.setTheme(id); theme = themeById(id) }
     var dutch by mutableStateOf(Lang.code == "nl"); private set
@@ -258,8 +271,8 @@ class GameController(private val platform: Platform) : AutoCloseable {
         }
     }
 
-    /** ", Name" when addressing a bot, nothing for the human. */
-    private fun at(p: Int) = if (p == HUMAN) "" else ", ${seatName(p)}"
+    /** ", Name" when addressing a bot or named player, nothing for generic "You". */
+    private fun at(p: Int) = if (p == HUMAN && !hasCustomName) "" else ", ${seatName(p)}"
 
     /** Tricks since the bots last reacted (keeps the table from chattering). */
     private var quietTricks = 1
@@ -459,14 +472,14 @@ class GameController(private val platform: Platform) : AutoCloseable {
                 // the mull nets only while a mull deal needs them (RuleBot)
                 ruleBot?.let { bot -> onWorker { if (event.trump < 0) bot.prepareMull() else bot.releaseMull() } }
                 declarationSummary =
-                    if (event.seat == HUMAN) tr("You declared ${trumpSymbol(event.trump)}", "Jij koos ${trumpSymbol(event.trump)}")
+                    if (event.seat == HUMAN && !hasCustomName) tr("You declared ${trumpSymbol(event.trump)}", "Jij koos ${trumpSymbol(event.trump)}")
                     else tr("${seatName(event.seat)} declared ${trumpSymbol(event.trump)}", "${seatName(event.seat)} koos ${trumpSymbol(event.trump)}")
             }
             is TableEvent.Knocked -> meegaanSummary =
-                if (event.seat == HUMAN) tr("You knocked", "Jij klopte")
+                if (event.seat == HUMAN && !hasCustomName) tr("You knocked", "Jij klopte")
                 else tr("${seatName(event.seat)} knocked", "${seatName(event.seat)} klopte")
             is TableEvent.KnockedBack -> terugSummary =
-                if (event.seat == HUMAN) tr("You knocked back", "Jij klopte terug")
+                if (event.seat == HUMAN && !hasCustomName) tr("You knocked back", "Jij klopte terug")
                 else tr("${seatName(event.seat)} knocked back", "${seatName(event.seat)} klopte terug")
             is TableEvent.CardPlayed -> event.trick?.let { t ->
                 if (t.taker == HUMAN) tricksMine += 1
@@ -534,9 +547,13 @@ class GameController(private val platform: Platform) : AutoCloseable {
         phase = view.phase; usScore = view.usScore; themScore = view.themScore; handNumber = view.handNumber
     }
 
+    private fun humanTurnMessage(): String =
+        if (hasCustomName) tr("${humanDisplayName}'s turn.", "Het is aan $humanDisplayName.")
+        else tr("Your turn.", "Jouw beurt.")
+
     private fun turnMessage(view: TableView): String {
         val seat = view.board?.currentPlayer ?: 0
-        return if (seat == HUMAN) tr("Your turn.", "Jouw beurt.") else tr("${seatName(seat)} is thinking…", "${seatName(seat)} denkt na…")
+        return if (seat == HUMAN) humanTurnMessage() else tr("${seatName(seat)} is thinking…", "${seatName(seat)} denkt na…")
     }
 
     private fun stakes(view: TableView) = view.board?.multiplier
@@ -561,7 +578,8 @@ class GameController(private val platform: Platform) : AutoCloseable {
                 display(view)
                 if (event.seat == HUMAN) {
                     react(view.dealer, "😬", "😮", tr("You dare? 😬", "Durf je? 😬"), tr("Uh oh...", "Oei oei..."))
-                    message = tr("You knock — stakes are now ×${stakes(view)}.", "Jij klopt — de inzet is nu ×${stakes(view)}.")
+                    message = if (hasCustomName) tr("$meegaanSummary — stakes are now ×${stakes(view)}.", "$meegaanSummary — de inzet is nu ×${stakes(view)}.")
+                    else tr("You knock — stakes are now ×${stakes(view)}.", "Jij klopt — de inzet is nu ×${stakes(view)}.")
                 } else {
                     react(event.seat, "😈", "😏", tr("I knock! 😈", "Ik klop! 😈"), tr("Knock knock! 😈", "Klop klop! 😈"))
                     message = tr("$meegaanSummary — stakes are now ×${stakes(view)}.", "$meegaanSummary — de inzet is nu ×${stakes(view)}.")
@@ -611,7 +629,7 @@ class GameController(private val platform: Platform) : AutoCloseable {
         heldTrickCards = trick.cards; heldTrickPlayers = trick.players; trickPaused = true
         val p = pacing
         val sweepMs = if (animations) (Pacing.BASE_COLLECT_MS * p.glideScale).roundToLong() else 0L
-        val takerText = if (trick.taker == HUMAN) tr("You take the trick", "Jij neemt de slag")
+        val takerText = if (trick.taker == HUMAN && !hasCustomName) tr("You take the trick", "Jij neemt de slag")
         else tr("${seatName(trick.taker)} takes the trick", "${seatName(trick.taker)} neemt de slag")
         if (p.tapToClearTrick) {
             awaitingTrickTap = true
@@ -667,7 +685,7 @@ class GameController(private val platform: Platform) : AutoCloseable {
             }
         }
         val winner = when {
-            usWon -> tr("You & ${seatName(2)} win this hand", "Jij & ${seatName(2)} winnen dit spel")
+            usWon -> tr("${seatName(HUMAN)} & ${seatName(2)} win this hand", "${seatName(HUMAN)} & ${seatName(2)} winnen dit spel")
             themWon -> tr("${seatName(1)} & ${seatName(3)} win this hand", "${seatName(1)} & ${seatName(3)} winnen dit spel")
             else -> tr("This hand is a draw", "Dit spel is gelijk")
         }
@@ -819,7 +837,7 @@ class GameController(private val platform: Platform) : AutoCloseable {
                 }
                 hintPick = pick.takeIf { it in legal }
                 cachedHint = CachedHint(position.key, plies, hints, hintPick)
-                message = tr("Your turn.", "Jouw beurt.")
+                message = humanTurnMessage()
             }
         }
     }
@@ -888,7 +906,7 @@ class GameController(private val platform: Platform) : AutoCloseable {
     val meegaanName: String? get() = shown.meegaanSeat?.let { seatName(it) }
     val terugName: String? get() = shown.terugSeat?.let { seatName(it) }
 
-    fun seatName(player: Int) = if (player == HUMAN) tr("You", "Jij") else botNames[player - 1]
+    fun seatName(player: Int) = if (player == HUMAN) humanDisplayName else botNames[player - 1]
     fun trumpLabel(suit: Int) = if (suit < 0) tr("mull", "mull") else (if (Lang.code == "nl") arrayOf("ruiten", "harten", "klaveren", "schoppen") else arrayOf("diamonds", "hearts", "clubs", "spades"))[suit]
     fun trumpSymbol(suit: Int) = if (suit < 0) tr("∅ (mull)", "∅ (mull)") else arrayOf("♦", "♥", "♣", "♠")[suit]
     fun playerHandMask(player: Int): Long = table.openHand(player) ?: 0L

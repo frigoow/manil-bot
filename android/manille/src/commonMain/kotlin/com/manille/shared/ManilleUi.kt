@@ -141,6 +141,7 @@ private fun ManilleApp(controller: GameController) {
 private fun Lobby(controller: GameController, openStats: () -> Unit) {
     var profileDialog by remember { mutableStateOf(false) }
     var pacingDialog by remember { mutableStateOf(false) }
+    var nameDialog by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
         val title = @Composable {
@@ -148,7 +149,7 @@ private fun Lobby(controller: GameController, openStats: () -> Unit) {
             Text(tr("Four cards each trick, one manille above all.", "Vier kaarten per slag, één manille boven alles."), color = InkDim, fontSize = 13.sp)
         }
         val who = @Composable {
-            LobbyCard("1", tr("WHO IS PLAYING?  (tap to change)", "WIE SPEELT ER?  (tik om te wisselen)"), controller.profileName,
+            LobbyCard("1", tr("WHO IS PLAYING?  (tap to change)", "WIE SPEELT ER?  (tik om te wisselen)"), controller.humanDisplayName,
                 tr("${controller.profiles.size} profile${if (controller.profiles.size == 1) "" else "s"} on this phone", "${controller.profiles.size} profiel${if (controller.profiles.size == 1) "" else "en"} op deze telefoon")) { profileDialog = true }
             Spacer(Modifier.height(10.dp))
             LobbyCard("2", tr("YOUR OPPONENTS", "JE TEGENSTANDERS"), controller.botLabel, controller.botDetail)
@@ -170,6 +171,14 @@ private fun Lobby(controller: GameController, openStats: () -> Unit) {
             Surface(Modifier.widthIn(max = 480.dp).fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = Panel,
                 border = BorderStroke(1.dp, Gold.copy(alpha = .25f))) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("Your name", "Jouw naam"), color = Ink, fontSize = 13.sp)
+                            Text(controller.humanDisplayName, color = InkDim, fontSize = 11.sp)
+                        }
+                        ChoiceChip(tr("Change", "Wijzigen"), false) { nameDialog = true }
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Row(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(tr("Bot smileys", "Smileys van de bots"), color = Ink, fontSize = 13.sp)
@@ -223,6 +232,41 @@ private fun Lobby(controller: GameController, openStats: () -> Unit) {
     if (profileDialog) ProfileDialog(controller.profiles, controller.activeProfileId, { profileDialog = false },
         controller::selectProfile, controller::createProfile, controller::renameProfile, controller::deleteProfile)
     if (pacingDialog) PacingDialog(controller) { pacingDialog = false }
+    if (nameDialog) NameDialog(controller) { nameDialog = false }
+}
+
+@Composable
+private fun NameDialog(controller: GameController, close: () -> Unit) {
+    var text by remember(controller.activeProfileId) { mutableStateOf(controller.profileName) }
+    val save = {
+        if (text.isNotBlank()) controller.renameSelf(text)
+        close()
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        confirmButton = {
+            TextButton(onClick = save, enabled = text.isNotBlank()) { Text(tr("Save", "Opslaan")) }
+        },
+        dismissButton = {
+            TextButton(onClick = close) { Text(tr("Cancel", "Annuleren")) }
+        },
+        title = { Text(tr("Your name", "Jouw naam")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(24) },
+                    singleLine = true,
+                    label = { Text(tr("Name at the table", "Naam aan tafel")) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    tr("Shown at the table and on your statistics.", "Wordt getoond aan tafel en bij je statistieken."),
+                    fontSize = 12.sp,
+                )
+            }
+        },
+    )
 }
 
 private fun presetLabel(preset: PacePreset) = when (preset) {
@@ -538,6 +582,7 @@ private fun GameScene(controller: GameController) {
     val state = controller.board ?: return
     var confirmRestart by remember { mutableStateOf(false) }
     var pacingDialog by remember { mutableStateOf(false) }
+    var nameDialog by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
         if (landscape) {
@@ -554,7 +599,7 @@ private fun GameScene(controller: GameController) {
                     Table(controller, state, sizes, centerScore = false, modifier = Modifier.fillMaxWidth().weight(1f))
                     HumanHand(controller, sizes, leftW, Modifier.fillMaxWidth().padding(bottom = 4.dp))
                 }
-                SidePanel(controller, state, Modifier.width(panelW).fillMaxHeight(), openPacing = { pacingDialog = true }) { confirmRestart = true }
+                SidePanel(controller, state, Modifier.width(panelW).fillMaxHeight(), openPacing = { pacingDialog = true }, openName = { nameDialog = true }) { confirmRestart = true }
             }
         } else {
             val fullW = maxWidth
@@ -563,7 +608,7 @@ private fun GameScene(controller: GameController) {
             val trickW = if (compact) 52.dp else 60.dp
             val sizes = Sizes(handW, trickW, trickW * .55f, compactSeats = false)
             Column(Modifier.fillMaxSize()) {
-                TopBar(controller, state, openPacing = { pacingDialog = true }) { confirmRestart = true }
+                TopBar(controller, state, openPacing = { pacingDialog = true }, openName = { nameDialog = true }) { confirmRestart = true }
                 HandScoreBar(controller, state)
                 Table(controller, state, sizes, centerScore = false, modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp))
                 BottomBar(controller, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp))
@@ -579,12 +624,13 @@ private fun GameScene(controller: GameController) {
             text = { Text(if (controller.isMatch) tr("Start a new match from 0–0? The current match is abandoned.", "Nieuwe match vanaf 0–0? De huidige match wordt gestopt.") else tr("Deal a new quick game? This hand is abandoned.", "Nieuw snel spel delen? Dit spel wordt gestopt.")) },
         )
         if (pacingDialog) PacingDialog(controller) { pacingDialog = false }
+        if (nameDialog) NameDialog(controller) { nameDialog = false }
     }
 }
 
 /** ☰ menu: open cards, restart, lobby. */
 @Composable
-private fun GameMenu(controller: GameController, openPacing: () -> Unit, restart: () -> Unit) {
+private fun GameMenu(controller: GameController, openPacing: () -> Unit, openName: () -> Unit, restart: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         Surface(modifier = Modifier.size(40.dp).clickable { open = true }, shape = CircleShape,
@@ -596,6 +642,8 @@ private fun GameMenu(controller: GameController, openPacing: () -> Unit, restart
                 onClick = { open = false; controller.toggleOpenCards() })
             DropdownMenuItem(text = { Text(if (controller.animations) tr("Animations: on", "Animaties: aan") else tr("Animations: off", "Animaties: uit")) },
                 onClick = { controller.enableAnimations(!controller.animations) })
+            DropdownMenuItem(text = { Text(tr("Your name: ", "Jouw naam: ") + controller.humanDisplayName) },
+                onClick = { open = false; openName() })
             DropdownMenuItem(text = { Text(tr("Game speed: ", "Spelsnelheid: ") + paceLabel(controller.pacing)) },
                 onClick = { open = false; openPacing() })
             DropdownMenuItem(text = { Text(if (controller.smileys) tr("Smileys: on", "Smileys: aan") else tr("Smileys: off", "Smileys: uit")) },
@@ -645,11 +693,11 @@ private fun TrumpChip(controller: GameController, state: BoardState, size: Dp = 
 }
 
 @Composable
-private fun TopBar(controller: GameController, state: BoardState, openPacing: () -> Unit, restart: () -> Unit) = Surface(
+private fun TopBar(controller: GameController, state: BoardState, openPacing: () -> Unit, openName: () -> Unit, restart: () -> Unit) = Surface(
     modifier = Modifier.fillMaxWidth(), color = Color(0xB8000000), border = BorderStroke(1.dp, Color.White.copy(alpha = .08f)),
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        GameMenu(controller, openPacing, restart)
+        GameMenu(controller, openPacing, openName, restart)
         Spacer(Modifier.width(10.dp))
         Scoreboard(controller, Modifier.weight(1f))
         Spacer(Modifier.width(14.dp))
@@ -764,12 +812,12 @@ private fun HintButton(controller: GameController) {
 }
 
 @Composable
-private fun SidePanel(controller: GameController, state: BoardState, modifier: Modifier, openPacing: () -> Unit, restart: () -> Unit) = Surface(
+private fun SidePanel(controller: GameController, state: BoardState, modifier: Modifier, openPacing: () -> Unit, openName: () -> Unit, restart: () -> Unit) = Surface(
     modifier = modifier, color = Color(0xB8000000), border = BorderStroke(1.dp, Color.White.copy(alpha = .08f)),
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            GameMenu(controller, openPacing, restart); Spacer(Modifier.width(12.dp)); TrumpChip(controller, state, 44.dp)
+            GameMenu(controller, openPacing, openName, restart); Spacer(Modifier.width(12.dp)); TrumpChip(controller, state, 44.dp)
         }
         Spacer(Modifier.height(8.dp))
         Scoreboard(controller, Modifier.fillMaxWidth(), big = false)
